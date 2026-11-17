@@ -66,7 +66,7 @@ void ggml_opencl_op_rms_norm_mul_add_fused(ggml_backend_t backend, ggml_tensor *
     size_t sgs;
     if (backend_ctx->gpu_family == ADRENO) sgs = 64;
     else if (backend_ctx->gpu_family == INTEL) sgs = 32;
-    else GGML_ASSERT(false && "Unsupported GPU");
+    else sgs = (size_t)backend_ctx->subgroup_size;
 
     cl_kernel kernel = backend_ctx->rms_norm.kernel_rms_norm_mul_add;
 
@@ -75,6 +75,7 @@ void ggml_opencl_op_rms_norm_mul_add_fused(ggml_backend_t backend, ggml_tensor *
     while (nth < ne00 && nth < max_workgroup_size) nth *= 2;
     nth = MIN(nth, max_workgroup_size);
     nth = MIN(nth, ne00);
+    nth = MIN(nth, (int)(sgs * sgs));
 
     size_t global_work_size[] = {(size_t)ne01*nth, (size_t)ne02, (size_t)ne03};
     size_t local_work_size[]  = {(size_t)nth, 1, 1};
@@ -112,7 +113,7 @@ void ggml_opencl_op_rms_norm_mul_add_fused(ggml_backend_t backend, ggml_tensor *
     CL_CHECK(clSetKernelArg(kernel, 30, sizeof(cl_ulong), &nb2));
     CL_CHECK(clSetKernelArg(kernel, 31, sizeof(cl_ulong), &nb3));
     CL_CHECK(clSetKernelArg(kernel, 32, sizeof(float),    &eps));
-    CL_CHECK(clSetKernelArg(kernel, 33, sizeof(float)*sgs, NULL));
+    CL_CHECK(clSetKernelArg(kernel, 33, backend_ctx->gpu_family == GPU_FAMILY::UNKNOWN ? sizeof(float)*MAX(sgs, (size_t)nth) : sizeof(float)*sgs, NULL));
 
     backend_ctx->enqueue_ndrange_kernel(kernel, 3, global_work_size, local_work_size, dst);
 }
@@ -171,7 +172,7 @@ void ggml_cl_rms_norm(ggml_backend_t backend, const ggml_tensor * src0, const gg
     } else if (backend_ctx->gpu_family == INTEL) {
         sgs = 32;
     } else {
-        GGML_ASSERT(false && "Unsupported GPU");
+        sgs = (size_t)backend_ctx->subgroup_size;
     }
 
     CL_CHECK(clSetKernelArg(kernel,  0, sizeof(cl_mem),    &extra0->data_device));
@@ -187,7 +188,7 @@ void ggml_cl_rms_norm(ggml_backend_t backend, const ggml_tensor * src0, const gg
     CL_CHECK(clSetKernelArg(kernel, 10, sizeof(cl_ulong),  &nb03));
     CL_CHECK(clSetKernelArg(kernel, 11, sizeof(float),     &eps));
     // This is local memory - the size depends on subgroup size.
-    CL_CHECK(clSetKernelArg(kernel, 12, sizeof(float)*nth/sgs,  NULL));
+    CL_CHECK(clSetKernelArg(kernel, 12, backend_ctx->gpu_family == GPU_FAMILY::UNKNOWN ? sizeof(float)*nth : sizeof(float)*MAX((size_t)1, (size_t)nth/sgs),  NULL));
 
     backend_ctx->enqueue_ndrange_kernel(kernel, 3, global_work_size, local_work_size, dst);
 }
@@ -258,7 +259,7 @@ void ggml_opencl_op_rms_norm_fused(ggml_backend_t backend, ggml_tensor * rms_nor
     } else if (backend_ctx->gpu_family == INTEL) {
         sgs = 32;
     } else {
-        GGML_ASSERT(false && "Unsupported GPU");
+        sgs = (size_t)backend_ctx->subgroup_size;
     }
 
     cl_kernel kernel = backend_ctx->rms_norm.kernel_rms_norm_mul;
@@ -270,6 +271,7 @@ void ggml_opencl_op_rms_norm_fused(ggml_backend_t backend, ggml_tensor * rms_nor
     }
     nth = MIN(nth, max_workgroup_size);
     nth = MIN(nth, ne00);
+    nth = MIN(nth, (int)(sgs * sgs));
 
     size_t global_work_size[] = {(size_t)ne01*nth, (size_t)ne02, (size_t)ne03};
     size_t local_work_size[] = {(size_t)nth, 1, 1};
@@ -298,7 +300,7 @@ void ggml_opencl_op_rms_norm_fused(ggml_backend_t backend, ggml_tensor * rms_nor
     CL_CHECK(clSetKernelArg(kernel, 21, sizeof(cl_ulong),      &nb2));
     CL_CHECK(clSetKernelArg(kernel, 22, sizeof(cl_ulong),      &nb3));
     CL_CHECK(clSetKernelArg(kernel, 23, sizeof(float),         &eps));
-    CL_CHECK(clSetKernelArg(kernel, 24, sizeof(float)*sgs,     NULL));
+    CL_CHECK(clSetKernelArg(kernel, 24, backend_ctx->gpu_family == GPU_FAMILY::UNKNOWN ? sizeof(float)*MAX(sgs, (size_t)nth) : sizeof(float)*sgs, NULL));
 
     backend_ctx->enqueue_ndrange_kernel(kernel, 3, global_work_size, local_work_size, dst);
 }

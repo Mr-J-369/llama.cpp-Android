@@ -177,6 +177,8 @@ void ggml_cl_set_rows(ggml_backend_t backend, const ggml_tensor * src0, const gg
         nth0 = 32;
     } else if (backend_ctx->gpu_family == ADRENO) {
         nth0 = 64;
+    } else {
+        nth0 = backend_ctx->subgroup_size;
     }
 
     int max_workgroup_size = backend_ctx->get_kernel_workgroup_size(kernel);

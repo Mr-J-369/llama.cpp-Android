@@ -107,7 +107,7 @@ void ggml_opencl_op_norm_fused(ggml_backend_t backend, ggml_tensor * norm_tensor
     size_t sgs;
     if (backend_ctx->gpu_family == ADRENO) sgs = 64;
     else if (backend_ctx->gpu_family == INTEL) sgs = 32;
-    else GGML_ASSERT(false && "Unsupported GPU");
+    else sgs = (size_t)backend_ctx->subgroup_size;
 
     cl_kernel kernel = backend_ctx->norm.kernel_norm_mul_add;
 
@@ -119,7 +119,7 @@ void ggml_opencl_op_norm_fused(ggml_backend_t backend, ggml_tensor * norm_tensor
 
     size_t gws[] = {(size_t)ne01*nth, (size_t)ne02, (size_t)ne03};
     size_t lws[] = {(size_t)nth, 1, 1};
-    size_t num_subgroups = (nth + sgs - 1) / sgs;
+    size_t num_subgroups = backend_ctx->gpu_family == GPU_FAMILY::UNKNOWN ? (nth + 7) / 8 : (nth + sgs - 1) / sgs;
 
     CL_CHECK(clSetKernelArg(kernel, 0, sizeof(cl_mem), &extra0->data_device));
     CL_CHECK(clSetKernelArg(kernel, 1, sizeof(cl_ulong), &offset0));

@@ -288,13 +288,19 @@ static ADRENO_GPU_GEN get_adreno_gpu_gen(const char *device_name) {
         return ADRENO_GPU_GEN::A6X;
     }
 
-    if (strstr(device_name, "730") ||
+    if (strstr(device_name, "710") ||
+        strstr(device_name, "720") ||
+        strstr(device_name, "725") ||
+        strstr(device_name, "730") ||
+        strstr(device_name, "732") ||
+        strstr(device_name, "735") ||
         strstr(device_name, "740") ||
         strstr(device_name, "750")) {
         return ADRENO_GPU_GEN::A7X;
     }
 
     if (strstr(device_name, "810") ||
+        strstr(device_name, "825") ||
         strstr(device_name, "830") ||
         strstr(device_name, "840") ||
         strstr(device_name, "850")) {
@@ -710,6 +716,7 @@ struct ggml_backend_opencl_context {
     std::string kernel_compile_opts;  // cached for lazy-compiled kernels.
 
     int adreno_wave_size;
+    int subgroup_size = 64;
 
     cl_bool non_uniform_workgroups;
     size_t  image_max_buffer_size;

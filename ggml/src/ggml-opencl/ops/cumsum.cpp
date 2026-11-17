@@ -46,9 +46,12 @@ void ggml_cl_cumsum(ggml_backend_t backend, const ggml_tensor * src0, const ggml
 
     cl_kernel kernel = backend_ctx->cumsum.kernel_cumsum_blk;
 
-    int max_workgroup_size = backend_ctx->get_kernel_workgroup_size(kernel);
+    const int sg_size = backend_ctx->gpu_family == GPU_FAMILY::ADRENO ? 64
+                      : (backend_ctx->gpu_family == GPU_FAMILY::INTEL ? 32 : backend_ctx->subgroup_size);
+    const int max_wg = (int) backend_ctx->get_kernel_workgroup_size(kernel);
+    const int nth_cap = std::min(max_wg, std::min(128 * sg_size, sg_size * sg_size));
     int nth = 1;
-    while (nth < ne00 && 2*nth <= max_workgroup_size) {
+    while (nth < ne00 && 2*nth <= nth_cap) {
         nth *= 2;
     }
 

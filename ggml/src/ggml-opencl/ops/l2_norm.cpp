@@ -50,13 +50,14 @@ void ggml_cl_l2_norm(ggml_backend_t backend, const ggml_tensor * src0, const ggm
     } else if (backend_ctx->gpu_family == INTEL) {
         sgs = 32;
     } else {
-        GGML_ASSERT(false && "Unsupported GPU");
+        sgs = (size_t)backend_ctx->subgroup_size;
     }
 
     cl_kernel kernel = backend_ctx->l2_norm.kernel_l2_norm_f32;
 
-    int nth = sgs;
-    while (nth < ne00 && nth < (int)backend_ctx->get_kernel_workgroup_size(kernel)) {
+    const int max_wg = (int)backend_ctx->get_kernel_workgroup_size(kernel);
+    int nth = MIN((int)sgs, max_wg);
+    while (nth < ne00 && 2 * nth <= max_wg) {
         nth *= 2;
     }
 
@@ -72,7 +73,7 @@ void ggml_cl_l2_norm(ggml_backend_t backend, const ggml_tensor * src0, const ggm
     CL_CHECK(clSetKernelArg(kernel,  9, sizeof(cl_ulong),  &nb02));
     CL_CHECK(clSetKernelArg(kernel, 10, sizeof(cl_ulong),  &nb03));
     CL_CHECK(clSetKernelArg(kernel, 11, sizeof(float),     &eps));
-    CL_CHECK(clSetKernelArg(kernel, 12, sizeof(float)*nth/sgs,  NULL));
+    CL_CHECK(clSetKernelArg(kernel, 12, backend_ctx->gpu_family == GPU_FAMILY::UNKNOWN ? sizeof(float)*nth : sizeof(float)*MAX((size_t)1, (size_t)nth/sgs),  NULL));
 
     size_t global_work_size[] = {(size_t)ne01*nth, (size_t)ne02, (size_t)ne03};
     size_t local_work_size[] = {(size_t)nth, 1, 1};

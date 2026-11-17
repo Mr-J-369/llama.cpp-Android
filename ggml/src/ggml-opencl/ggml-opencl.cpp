@@ -325,9 +325,8 @@ static bool ggml_opencl_is_device_supported(ggml_backend_dev_t dev) {
     } else if (strstr(dev_ctx->device_name.c_str(), "Intel")) {
         dev_ctx->gpu_family = GPU_FAMILY::INTEL;
     } else {
-        GGML_LOG_WARN("ggml_opencl: unsupported GPU '%s'.\n", dev_ctx->device_name.c_str());
+        GGML_LOG_INFO("ggml_opencl: using generic OpenCL path for GPU '%s'.\n", dev_ctx->device_name.c_str());
         dev_ctx->gpu_family = GPU_FAMILY::UNKNOWN;
-        return false;
     }
 
     ggml_cl_version platform_version = get_opencl_platform_version(dev_ctx->platform);
@@ -338,14 +337,6 @@ static bool ggml_opencl_is_device_supported(ggml_backend_dev_t dev) {
         GGML_LOG_WARN("ggml_opencl: OpenCL 2.0 or above is required\n");
         return false;
     }
-
-#ifdef GGML_OPENCL_USE_ADRENO_KERNELS
-    if (dev_ctx->gpu_family != GPU_FAMILY::ADRENO) {
-        GGML_LOG_WARN("ggml_opencl: Adreno-specific kernels should not be enabled for non-Adreno GPUs; "
-            "run on an Adreno GPU or recompile with CMake option `-DGGML_OPENCL_USE_ADRENO_KERNELS=OFF`\n");
-        return false;
-    }
-#endif
 
     size_t ext_str_size;
     CL_CHECK(clGetDeviceInfo(dev_ctx->device, CL_DEVICE_EXTENSIONS, 0, NULL, &ext_str_size));
@@ -523,6 +514,46 @@ static ggml_backend_opencl_context * ggml_cl_init(ggml_backend_dev_t dev) {
     backend_ctx->adreno_use_large_buffer = getenv("GGML_OPENCL_ADRENO_USE_LARGE_BUFFER") != nullptr &&
                                            backend_ctx->gpu_family == GPU_FAMILY::ADRENO;
 
+    backend_ctx->context = dev_ctx->context;
+
+    if (backend_ctx->gpu_family == GPU_FAMILY::ADRENO) {
+        backend_ctx->subgroup_size = 64;
+    } else if (backend_ctx->gpu_family == GPU_FAMILY::INTEL) {
+        backend_ctx->subgroup_size = 32;
+    } else {
+        int probed_sg = (strstr(dev_ctx->device_name.c_str(), "Mali") != nullptr ||
+                         strstr(dev_ctx->device_name.c_str(), "Immortalis") != nullptr) ? 16 : 32;
+#if CL_TARGET_OPENCL_VERSION >= 210
+        if (opencl_c_version.major > 2 || (opencl_c_version.major == 2 && opencl_c_version.minor >= 1)) {
+            static const char * sg_probe_src =
+                "kernel void _ggml_sg_probe(global int * out) { if (get_global_id(0) == 0) out[0] = (int)get_sub_group_size(); }\n";
+            const std::string probe_opts = std::string("-cl-std=CL") +
+                std::to_string(opencl_c_version.major) + "." + std::to_string(opencl_c_version.minor);
+            cl_program probe_prog = build_program_from_source_ex(
+                backend_ctx->context, device, sg_probe_src, probe_opts, /*fatal=*/false, "subgroup probe");
+            if (probe_prog != nullptr) {
+                cl_int kerr = CL_SUCCESS;
+                cl_kernel probe_kernel = clCreateKernel(probe_prog, "_ggml_sg_probe", &kerr);
+                if (probe_kernel != nullptr && kerr == CL_SUCCESS) {
+                    size_t sg_size = 0;
+                    const size_t probe_lws[3] = { std::min<size_t>(64, backend_ctx->max_workgroup_size), 1, 1 };
+                    const cl_int sg_err = clGetKernelSubGroupInfo(
+                        probe_kernel, device, CL_KERNEL_MAX_SUB_GROUP_SIZE_FOR_NDRANGE,
+                        sizeof(probe_lws), probe_lws, sizeof(sg_size), &sg_size, nullptr);
+                    if (sg_err == CL_SUCCESS && sg_size >= 8 && sg_size <= 64 && (sg_size & (sg_size - 1)) == 0) {
+                        probed_sg = (int)sg_size;
+                    }
+                    clReleaseKernel(probe_kernel);
+                }
+                clReleaseProgram(probe_prog);
+            }
+        }
+#endif
+        backend_ctx->subgroup_size = probed_sg;
+        GGML_LOG_INFO("ggml_opencl: probed subgroup_size=%d for '%s'\n",
+                      backend_ctx->subgroup_size, backend_ctx->device_name.c_str());
+    }
+
     backend_ctx->kernel_compile_opts = ggml_opencl_make_compile_opts(backend_ctx.get());
     CL_CHECK(clGetDeviceInfo(device, CL_DEVICE_MAX_COMPUTE_UNITS,
                             sizeof(backend_ctx->fa.compute_units), &backend_ctx->fa.compute_units, NULL));
@@ -574,7 +605,7 @@ static ggml_backend_opencl_context * ggml_cl_init(ggml_backend_dev_t dev) {
     cl_int err;
 
     // A local ref of cl_context for convenience
-    cl_context context = backend_ctx->context = dev_ctx->context;
+    cl_context context = backend_ctx->context;
 
     //CL_CHECK((queue = clCreateCommandQueue(context, device, CL_QUEUE_OUT_OF_ORDER_EXEC_MODE_ENABLE, &err),
     //    (err != CL_INVALID_QUEUE_PROPERTIES && err != CL_INVALID_VALUE ? err :
@@ -590,31 +621,33 @@ static ggml_backend_opencl_context * ggml_cl_init(ggml_backend_dev_t dev) {
     // load_cl_kernels(backend_ctx.get());
 
 #ifdef GGML_OPENCL_USE_ADRENO_KERNELS
-    // Allocate intermediate buffers and images
-    size_t required_A_q_d_bytes = 311164928;
-    size_t required_A_s_d_bytes = 38895616;
-    size_t required_B_d_bytes = 45088768;
+    if (backend_ctx->gpu_family == GPU_FAMILY::ADRENO) {
+        // Allocate intermediate buffers and images
+        size_t required_A_q_d_bytes = 311164928;
+        size_t required_A_s_d_bytes = 38895616;
+        size_t required_B_d_bytes = 45088768;
 
-    // Ensure buffer sizes do not exceed the maximum allocation size
-    size_t max_A_q_d_bytes = MIN(required_A_q_d_bytes, backend_ctx->max_alloc_size);
-    size_t max_A_s_d_bytes = MIN(required_A_s_d_bytes, backend_ctx->max_alloc_size);
-    size_t max_B_d_bytes   = MIN(required_B_d_bytes, backend_ctx->max_alloc_size);
-    if (required_A_q_d_bytes > backend_ctx->max_alloc_size) {
-        GGML_LOG_WARN("ggml_opencl: A_q_d buffer size reduced from %zu to %zu due to device limitations.\n",
-                      required_A_q_d_bytes, max_A_q_d_bytes);
-    }
-    if (required_A_s_d_bytes > backend_ctx->max_alloc_size) {
-        GGML_LOG_WARN("ggml_opencl: A_s_d buffer size reduced from %zu to %zu due to device limitations.\n",
-                      required_A_s_d_bytes, max_A_s_d_bytes);
-    }
-    if (required_B_d_bytes > backend_ctx->max_alloc_size) {
-        GGML_LOG_WARN("ggml_opencl: B_d buffer size reduced from %zu to %zu due to device limitations.\n",
-                      required_B_d_bytes, max_B_d_bytes);
-    }
+        // Ensure buffer sizes do not exceed the maximum allocation size
+        size_t max_A_q_d_bytes = MIN(required_A_q_d_bytes, backend_ctx->max_alloc_size);
+        size_t max_A_s_d_bytes = MIN(required_A_s_d_bytes, backend_ctx->max_alloc_size);
+        size_t max_B_d_bytes   = MIN(required_B_d_bytes, backend_ctx->max_alloc_size);
+        if (required_A_q_d_bytes > backend_ctx->max_alloc_size) {
+            GGML_LOG_WARN("ggml_opencl: A_q_d buffer size reduced from %zu to %zu due to device limitations.\n",
+                          required_A_q_d_bytes, max_A_q_d_bytes);
+        }
+        if (required_A_s_d_bytes > backend_ctx->max_alloc_size) {
+            GGML_LOG_WARN("ggml_opencl: A_s_d buffer size reduced from %zu to %zu due to device limitations.\n",
+                          required_A_s_d_bytes, max_A_s_d_bytes);
+        }
+        if (required_B_d_bytes > backend_ctx->max_alloc_size) {
+            GGML_LOG_WARN("ggml_opencl: B_d buffer size reduced from %zu to %zu due to device limitations.\n",
+                          required_B_d_bytes, max_B_d_bytes);
+        }
 
-    backend_ctx->prealloc_quant_trans.allocate(context, max_A_q_d_bytes);
-    backend_ctx->prealloc_scales_trans.allocate(context, max_A_s_d_bytes);
-    backend_ctx->prealloc_act_trans.allocate(context, max_B_d_bytes);
+        backend_ctx->prealloc_quant_trans.allocate(context, max_A_q_d_bytes);
+        backend_ctx->prealloc_scales_trans.allocate(context, max_A_s_d_bytes);
+        backend_ctx->prealloc_act_trans.allocate(context, max_B_d_bytes);
+    }
 #endif // GGML_OPENCL_USE_ADRENO_KERNELS
 
     backend_ctx->disable_fusion = getenv("GGML_OPENCL_DISABLE_FUSION") != nullptr;
@@ -1145,7 +1178,8 @@ static ggml_status ggml_backend_opencl_graph_compute(ggml_backend_t backend, ggm
         // The fused executor (ggml_cl_mul_mat_q4_k_glu_fused) is image-path /
         // Adreno-only (GGML_ABORT on the non-Adreno #else); gate the dispatch to
         // match so the FFN GLU subgraph stays dormant on Intel/other drivers.
-        if (backend_ctx->fuse_mm_glu && !backend_ctx->disable_fusion &&
+        if (backend_ctx->gpu_family == GPU_FAMILY::ADRENO &&
+            backend_ctx->fuse_mm_glu && !backend_ctx->disable_fusion &&
             ggml_opencl_can_fuse(backend_ctx, cgraph, i, { GGML_OP_MUL_MAT, GGML_OP_MUL_MAT, GGML_OP_GLU })) {
             ggml_cl_mul_mat_q4_K_glu_fused(backend, node, cgraph->nodes[i+1], cgraph->nodes[i+2]);
             i += 2;
@@ -1503,6 +1537,9 @@ static bool ggml_opencl_supports_op(ggml_backend_dev_t dev, const struct ggml_te
                        op->src[0]->type == GGML_TYPE_Q4_K  ||
                        op->src[0]->type == GGML_TYPE_Q5_K  ||
                        op->src[0]->type == GGML_TYPE_Q6_K) {
+                if (op->src[0]->type == GGML_TYPE_Q6_K && backend_ctx && backend_ctx->subgroup_size < 16) {
+                    return false;
+                }
                 // The E031.41 compiler (usually with A7x) miscompiles the flat K-quant
                 // GEMV kernels (kernel_mul_mv_q*_K_f32_flat) and makes lm_head run much
                 // slower than it should. So, make it fallback to CPU to preserve performance
@@ -1510,7 +1547,7 @@ static bool ggml_opencl_supports_op(ggml_backend_dev_t dev, const struct ggml_te
                 static const char * a7x_lmhead_env = getenv("GGML_OPENCL_A7X_LMHEAD_CPU");
                 static const bool   a7x_lmhead_cpu = (a7x_lmhead_env == nullptr || a7x_lmhead_env[0] != '0');
                 if (a7x_lmhead_cpu &&
-                    backend_ctx->adreno_gen == ADRENO_GPU_GEN::A7X &&
+                    backend_ctx && backend_ctx->q6_k_flat_old_compiler &&
                     (op->src[0]->type == GGML_TYPE_Q4_K || op->src[0]->type == GGML_TYPE_Q5_K ||
                      op->src[0]->type == GGML_TYPE_Q6_K) &&
                     op->src[0]->ne[1] >= 32768) {   // vocab-scale weight; no FFN/attn weight is this tall
@@ -1635,8 +1672,23 @@ static bool ggml_opencl_supports_op(ggml_backend_dev_t dev, const struct ggml_te
             return cols <= max_workgroup_size && op->src[0]->type == GGML_TYPE_F32;
         }
         case GGML_OP_SUM_ROWS:
-        case GGML_OP_CUMSUM:
             return op->src[0]->type == GGML_TYPE_F32 && ggml_is_contiguous(op->src[0]);
+        case GGML_OP_CUMSUM: {
+            if (op->src[0]->type != GGML_TYPE_F32 || !ggml_is_contiguous(op->src[0])) {
+                return false;
+            }
+            const int sg_size = backend_ctx->gpu_family == ADRENO ? 64
+                              : (backend_ctx->gpu_family == INTEL ? 32 : backend_ctx->subgroup_size);
+            const int max_wg = backend_ctx->cumsum.kernel_cumsum_blk
+                ? (int) backend_ctx->get_kernel_workgroup_size(backend_ctx->cumsum.kernel_cumsum_blk)
+                : (int) backend_ctx->max_workgroup_size;
+            const int nth_cap = std::min(max_wg, std::min(128 * sg_size, sg_size * sg_size));
+            int max_nth = 1;
+            while (2 * max_nth <= nth_cap) {
+                max_nth *= 2;
+            }
+            return op->ne[0] <= (int64_t) max_nth * max_nth;
+        }
         case GGML_OP_DSV4_HC_PRE:
         case GGML_OP_DSV4_HC_POST:
             for (int i = 0; i < (op->op == GGML_OP_DSV4_HC_PRE ? 2 : 4); ++i) {
@@ -1710,7 +1762,7 @@ static bool ggml_opencl_supports_op(ggml_backend_dev_t dev, const struct ggml_te
             // those (f16-KV / quant-KV) attention layers on the CPU backend.
             // Negative compiler carve-out, same idiom as the Intel DK=512 decline
             // below and the X1E driver-quirk guards.
-            if (backend_ctx && backend_ctx->adreno_gen == ADRENO_GPU_GEN::A7X &&
+            if (backend_ctx && backend_ctx->q6_k_flat_old_compiler &&
                 (is_f32_f16 || is_f32_q8_0 || is_f32_q4_0)) {
                 return false;
             }
@@ -1730,16 +1782,8 @@ static bool ggml_opencl_supports_op(ggml_backend_dev_t dev, const struct ggml_te
                 return false;
             }
 
-            // Some compilers for A7x (Adreno 740, compiler E031.41) crashes when
-            // building FA kernels with mixed or quant types (f32_f16, f32_q8_0, f32_q4_0)
-            // Here we skip all A7x for these kernels to avoid crash
-            if (backend_ctx->adreno_gen == ADRENO_GPU_GEN::A7X &&
-                (is_f32_f16 || is_f32_q8_0 || is_f32_q4_0)) {
-                return false;
-            }
-
             if (dk == 512) {
-                if (backend_ctx->gpu_family == INTEL) {
+                if (backend_ctx->gpu_family != ADRENO) {
                     return false;
                 }
                 if (!is_f32_f16) {

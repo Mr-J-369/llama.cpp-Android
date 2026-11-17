@@ -3390,7 +3390,8 @@ static void ggml_cl_mv_f32_f32(ggml_backend_t backend, const ggml_tensor * src0,
         nth0 = 64;
         nth1 = 1;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
     }
 
     CL_CHECK(clSetKernelArg(kernel,  0, sizeof(cl_mem),   &extra0->data_device));
@@ -3461,7 +3462,8 @@ static void ggml_cl_mv_f16_f32(ggml_backend_t backend, const ggml_tensor * src0,
         nth0 = 64;
         nth1 = 1;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
     }
 
     // heuristic for packing more work for Adreno
@@ -3481,7 +3483,7 @@ static void ggml_cl_mv_f16_f32(ggml_backend_t backend, const ggml_tensor * src0,
         // staged once in __local. ne00<=8192 bounds the LDS. The mrow WG
         // is 64 x MROW = 1024 work-items (> Intel's 512 max) and reduces
         // within a 64-wide subgroup, so skip on Intel.
-        if (backend_ctx->f16_mrow && backend_ctx->gpu_family != INTEL &&
+        if (backend_ctx->f16_mrow && backend_ctx->gpu_family == ADRENO &&
             backend_ctx->mul_mat.kernel_mul_mat_f16_f32_mrow != nullptr &&
             ne00 >= 128 && ne01 >= 8 && ne00 % 4 == 0 && ne00 <= 8192) {
             // The register-blocked / half8 variants cast the src0 row pointer to
@@ -3700,7 +3702,8 @@ static void ggml_cl_mv_f16_f16(ggml_backend_t backend, const ggml_tensor * src0,
         nth0 = 64;
         nth1 = 1;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
     }
 
     kernel = backend_ctx->mul_mat.kernel_mul_mat_f16_f16;
@@ -3785,7 +3788,9 @@ static void ggml_cl_mv_q1_0_f32(ggml_backend_t backend, const ggml_tensor * src0
         nth1 = 2;
         ndst = nth1*4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 2;
+        ndst = nth1*4;
     }
 
     CL_CHECK(clSetKernelArg(kernel,  0, sizeof(cl_mem),   &extra0_q1_0->q));
@@ -3819,7 +3824,9 @@ static void ggml_cl_mv_q1_0_f32(ggml_backend_t backend, const ggml_tensor * src0
         nth1 = 2;
         ndst = nth1*4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 2;
+        ndst = nth1*4;
     }
 
     CL_CHECK(clSetKernelArg(kernel,  0, sizeof(cl_mem),   &extra0->data_device));
@@ -3892,7 +3899,9 @@ if (backend_ctx->gpu_family == INTEL) {
         nth1 = 1;
         ndst = 4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
+        ndst = 4;
     }
 
 #ifdef GGML_OPENCL_SOA_Q
@@ -3991,7 +4000,9 @@ static void ggml_cl_mv_iq3_xxs_f32(ggml_backend_t backend, const ggml_tensor * s
         nth1 = 1;
         ndst = 4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
+        ndst = 4;
     }
 
 #ifdef GGML_OPENCL_SOA_Q
@@ -4092,7 +4103,9 @@ static void ggml_cl_mv_iq4_xs_f32(ggml_backend_t backend, const ggml_tensor * sr
         nth1 = 1;
         ndst = 4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
+        ndst = 4;
     }
 
 #ifdef GGML_OPENCL_SOA_Q
@@ -4193,7 +4206,9 @@ static void ggml_cl_mv_iq3_s_f32(ggml_backend_t backend, const ggml_tensor * src
         nth1 = 1;
         ndst = 4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
+        ndst = 4;
     }
 
 #ifdef GGML_OPENCL_SOA_Q
@@ -4296,7 +4311,9 @@ static void ggml_cl_mv_iq1_m_f32(ggml_backend_t backend, const ggml_tensor * src
         nth1 = 1;
         ndst = 4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
+        ndst = 4;
     }
 
 #ifdef GGML_OPENCL_SOA_Q
@@ -4397,7 +4414,9 @@ static void ggml_cl_mv_iq1_s_f32(ggml_backend_t backend, const ggml_tensor * src
         nth1 = 1;
         ndst = 4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
+        ndst = 4;
     }
 
 #ifdef GGML_OPENCL_SOA_Q
@@ -4498,7 +4517,9 @@ if (backend_ctx->gpu_family == INTEL) {
         nth1 = 1;
         ndst = 4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
+        ndst = 4;
     }
 
 #ifdef GGML_OPENCL_SOA_Q
@@ -4600,7 +4621,9 @@ if (backend_ctx->gpu_family == INTEL) {
         nth1 = 1;
         ndst = 4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
+        ndst = 4;
     }
 
 #ifdef GGML_OPENCL_SOA_Q
@@ -4700,7 +4723,9 @@ if (backend_ctx->gpu_family == INTEL) {
         nth1 = 1;
         ndst = 4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
+        ndst = 4;
     }
 
 #ifdef GGML_OPENCL_SOA_Q
@@ -4810,7 +4835,11 @@ static void ggml_cl_mv_q4_0_f32(ggml_backend_t backend, const ggml_tensor * src0
         kernel = backend_ctx->mul_mat.kernel_mul_mat_q4_0_f32_8x_flat;
         ndst =8;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
+
+        kernel = backend_ctx->mul_mat.kernel_mul_mat_q4_0_f32_8x_flat;
+        ndst =8;
     }
 
     CL_CHECK(clSetKernelArg(kernel,  0, sizeof(cl_mem),   &extra0_q4_0->q));
@@ -4846,7 +4875,11 @@ static void ggml_cl_mv_q4_0_f32(ggml_backend_t backend, const ggml_tensor * src0
         kernel = backend_ctx->mul_mat.kernel_mul_mat_q4_0_f32_v;
         ndst = 4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
+
+        kernel = backend_ctx->mul_mat.kernel_mul_mat_q4_0_f32_v;
+        ndst = 4;
     }
 
     CL_CHECK(clSetKernelArg(kernel,  0, sizeof(cl_mem),   &extra0->data_device));
@@ -4916,7 +4949,9 @@ static void ggml_cl_mv_q4_1_f32(ggml_backend_t backend, const ggml_tensor * src0
         nth1 = 1;
         ndst = 4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
+        ndst = 4;
     }
 
     kernel = backend_ctx->mul_mat.kernel_mul_mv_q4_1_f32_flat;
@@ -4947,7 +4982,9 @@ static void ggml_cl_mv_q4_1_f32(ggml_backend_t backend, const ggml_tensor * src0
         nth1 = 1;
         ndst = 4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
+        ndst = 4;
     }
 
     kernel = backend_ctx->mul_mat.kernel_mul_mv_q4_1_f32;
@@ -5019,7 +5056,9 @@ static void ggml_cl_mv_q5_0_f32(ggml_backend_t backend, const ggml_tensor * src0
         nth1 = 1;
         ndst = 4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
+        ndst = 4;
     }
 
     kernel = backend_ctx->mul_mat.kernel_mul_mv_q5_0_f32_flat;
@@ -5050,7 +5089,9 @@ static void ggml_cl_mv_q5_0_f32(ggml_backend_t backend, const ggml_tensor * src0
         nth1 = 1;
         ndst = 4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
+        ndst = 4;
     }
 
     kernel = backend_ctx->mul_mat.kernel_mul_mv_q5_0_f32;
@@ -5122,7 +5163,9 @@ static void ggml_cl_mv_q5_1_f32(ggml_backend_t backend, const ggml_tensor * src0
         nth1 = 1;
         ndst = 4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
+        ndst = 4;
     }
 
     kernel = backend_ctx->mul_mat.kernel_mul_mv_q5_1_f32_flat;
@@ -5154,7 +5197,9 @@ static void ggml_cl_mv_q5_1_f32(ggml_backend_t backend, const ggml_tensor * src0
         nth1 = 1;
         ndst = 4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
+        ndst = 4;
     }
 
     kernel = backend_ctx->mul_mat.kernel_mul_mv_q5_1_f32;
@@ -5231,7 +5276,9 @@ static void ggml_cl_mv_q8_0_f32(ggml_backend_t backend, const ggml_tensor * src0
         nth1 = 2;
         ndst = nth1*4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 2;
+        ndst = nth1*4;
     }
 
     CL_CHECK(clSetKernelArg(kernel,  0, sizeof(cl_mem),   &extra0_q8_0->q));
@@ -5268,7 +5315,9 @@ static void ggml_cl_mv_q8_0_f32(ggml_backend_t backend, const ggml_tensor * src0
         nth1 = 2;
         ndst = nth1*4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 2;
+        ndst = nth1*4;
     }
 
     CL_CHECK(clSetKernelArg(kernel,  0, sizeof(cl_mem),   &extra0->data_device));
@@ -5344,7 +5393,9 @@ static void ggml_cl_mv_iq4_nl_f32(ggml_backend_t backend, const ggml_tensor * sr
         nth1 = 1;
         ndst = 8;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
+        ndst = 8;
     }
 
     CL_CHECK(clSetKernelArg(kernel,  0, sizeof(cl_mem),   &extra0_iq4_nl->q));
@@ -5374,7 +5425,9 @@ static void ggml_cl_mv_iq4_nl_f32(ggml_backend_t backend, const ggml_tensor * sr
         nth1 = 1;
         ndst = 4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
+        ndst = 4;
     }
 
     CL_CHECK(clSetKernelArg(kernel,  0, sizeof(cl_mem),   &extra0->data_device));
@@ -5444,7 +5497,9 @@ static void ggml_cl_mv_q2_k_f32(ggml_backend_t backend, const ggml_tensor * src0
         nth1 = 1;
         ndst = 4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
+        ndst = 4;
     }
 
 #ifdef GGML_OPENCL_SOA_Q
@@ -5539,7 +5594,9 @@ static void ggml_cl_mv_q3_k_f32(ggml_backend_t backend, const ggml_tensor * src0
         nth1 = 1;
         ndst = 2;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
+        ndst = 2;
     }
 
 #ifdef GGML_OPENCL_SOA_Q
@@ -5638,7 +5695,9 @@ static void ggml_cl_mv_q4_k_f32(ggml_backend_t backend, const ggml_tensor * src0
         nth1 = 2;
         ndst = 16;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 2;
+        ndst = 16;
     }
 
     CL_CHECK(clSetKernelArg(kernel,  0, sizeof(cl_mem),   &extra0_q4_K->q));
@@ -5674,7 +5733,9 @@ static void ggml_cl_mv_q4_k_f32(ggml_backend_t backend, const ggml_tensor * src0
         nth1 = 1;
         ndst = 4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
+        ndst = 4;
     }
 
     CL_CHECK(clSetKernelArg(kernel,  0, sizeof(cl_mem),     &extra0->data_device));
@@ -5749,7 +5810,9 @@ static void ggml_cl_mv_q5_k_f32(ggml_backend_t backend, const ggml_tensor * src0
         nth1 = 2;
         ndst = 16;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 2;
+        ndst = 16;
     }
 
     CL_CHECK(clSetKernelArg(kernel,  0, sizeof(cl_mem),   &extra0_q5_K->q));
@@ -5786,7 +5849,9 @@ static void ggml_cl_mv_q5_k_f32(ggml_backend_t backend, const ggml_tensor * src0
         nth1 = 1;
         ndst = 4;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 1;
+        ndst = 4;
     }
 
     CL_CHECK(clSetKernelArg(kernel,  0, sizeof(cl_mem),   &extra0->data_device));
@@ -5861,7 +5926,9 @@ static void ggml_cl_mv_q6_k_f32(ggml_backend_t backend, const ggml_tensor * src0
         nth1 = 2;
         ndst = 16;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 2;
+        ndst = 16;
     }
 
     CL_CHECK(clSetKernelArg(kernel,  0, sizeof(cl_mem),   &extra0_q6_K->ql));
@@ -5899,7 +5966,9 @@ static void ggml_cl_mv_q6_k_f32(ggml_backend_t backend, const ggml_tensor * src0
         nth1 = 2;
         ndst = 1;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 2;
+        ndst = 1;
     }
 
     CL_CHECK(clSetKernelArg(kernel,  0, sizeof(cl_mem),   &extra0->data_device));
@@ -5975,7 +6044,11 @@ static void ggml_cl_mv_mxfp4_f32(ggml_backend_t backend, const ggml_tensor * src
 
         q = extra0_mxfp4->q_img;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 2;
+        ndst = nth1*2;
+
+        q = extra0_mxfp4->q_img;
     }
 
     CL_CHECK(clSetKernelArg(kernel,  0, sizeof(cl_mem),   &q));
@@ -6008,7 +6081,9 @@ static void ggml_cl_mv_mxfp4_f32(ggml_backend_t backend, const ggml_tensor * src
         nth1 = 2;
         ndst = nth1*2;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth0 = backend_ctx->subgroup_size;
+        nth1 = 2;
+        ndst = nth1*2;
     }
 
     CL_CHECK(clSetKernelArg(kernel,  0, sizeof(cl_mem),   &extra0->data_device));
@@ -6367,7 +6442,7 @@ void ggml_cl_mul_mat(ggml_backend_t backend, const ggml_tensor * src0, const ggm
     static const bool   a7x_f32lm_bypass = (a7x_f32lm_env == nullptr || a7x_f32lm_env[0] != '0');
     // The 64-column tile wastes work on small F32 matrices, including block rotations.
     const bool f32_use_mv = (backend_ctx->adreno_gen == ADRENO_GPU_GEN::X2E ||
-                            (backend_ctx->mul_mat.kernel_mul_mv_f32_f32_r2 != nullptr && ne00 <= 512)) &&
+                            (backend_ctx->gpu_family == ADRENO && backend_ctx->mul_mat.kernel_mul_mv_f32_f32_r2 != nullptr && ne00 <= 512)) &&
                            src0t == GGML_TYPE_F32 && ne00 >= 256 && ne00 <= 1024 && ne00 % 16 == 0 && ne01 <= 512 && ne11 <= 16 &&
                            ne02 == 1 && ne12 == 1 && ne13 == 1 &&
                            ggml_is_contiguous(src0) && ggml_is_contiguous(src1) && (offset0 | offset1) % 16 == 0;
@@ -6375,7 +6450,7 @@ void ggml_cl_mul_mat(ggml_backend_t backend, const ggml_tensor * src0, const ggm
         ne00 % 16 == 0 &&
         ne11 > 1 && !f32_use_mv &&
         !(a7x_f32lm_bypass && src0t == GGML_TYPE_F32 && ne11 > 8 &&
-          backend_ctx->adreno_gen == ADRENO_GPU_GEN::A7X)) {
+          backend_ctx->q6_k_flat_old_compiler)) {
         switch(src0t) {
             case GGML_TYPE_F32:
                 if (ggml_cl_mm_f32_f32(backend, src0, src1, dst)) {
@@ -6533,7 +6608,10 @@ void ggml_cl_mul_mat(ggml_backend_t backend, const ggml_tensor * src0, const ggm
 
                     kernel = backend_ctx->mul_mat.kernel_mul_mat_q4_0_f32_1d_8x_flat;
                 } else {
-                    GGML_ASSERT(false && "TODO: Unknown GPU");
+                    nth0 = backend_ctx->subgroup_size;
+                    nth1 = 1;
+
+                    kernel = backend_ctx->mul_mat.kernel_mul_mat_q4_0_f32_1d_8x_flat;
                 }
 
                 CL_CHECK(clSetKernelArg(kernel,  0, sizeof(cl_mem),   &extra0_q4_0->q));

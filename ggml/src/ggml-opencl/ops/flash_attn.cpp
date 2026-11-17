@@ -360,6 +360,8 @@ static std::string ggml_opencl_fa_compile_opts(ggml_backend_opencl_context * bac
 
     if (backend_ctx->gpu_family == INTEL) {
         opts += " -D FA_SG=32";
+    } else if (backend_ctx->gpu_family == UNKNOWN) {
+        opts += " -D FA_SG=" + std::to_string(backend_ctx->subgroup_size);
     }
 
     const bool is_split = variant == FA_VARIANT_F32_F16_SPLIT ||
@@ -1048,7 +1050,8 @@ static bool ggml_opencl_ensure_fa_variant(ggml_backend_opencl_context * backend_
                     cl_kernel k_c8 = clCreateKernel(prog_c8, "flash_attn_f32_f16_q1_vec_mq_split_c8", &err);
                     if (err == CL_SUCCESS) {
                         // WG = MQ_NSG(2) × Q1_WG_SIZE(=FA_SG): 128 Adreno (64), 64 Intel (32).
-                        const size_t c8_ns2_wg = backend_ctx->gpu_family == INTEL ? 64 : 128;
+                        const size_t c8_ns2_wg = backend_ctx->gpu_family == INTEL ? 64
+                                               : (backend_ctx->gpu_family == ADRENO ? 128 : (size_t)2 * backend_ctx->subgroup_size);
                         if (ggml_opencl_fa_kernel_fits_wg(backend_ctx, k_c8, c8_ns2_wg,
                                                           "flash_attn_f32_f16_q1_vec_mq_split_c8 (ns2)", dk, dv)) {
                             backend_ctx->fa.f32_f16_q1_vec_mq_split_c8_ns2[{dk, dv}] = k_c8;
@@ -3662,13 +3665,13 @@ void ggml_cl_flash_attn(ggml_backend_t backend, const ggml_tensor * q, const ggm
     // the N_SPLIT>1 prefill tile reduces DK partials via subgroup shuffle,
     // on Intel it uses the non-split BM tile and does not depend on subgroup size
     const bool use_split_kernel = (n_q > 1 && is_mixed &&
-        backend_ctx->gpu_family != INTEL &&
+        backend_ctx->gpu_family == ADRENO &&
         backend_ctx->fa.f32_f16_split.count(dk_dv) > 0 &&
         n_kv >= backend_ctx->fa.f32_f16_split_nkv_threshold.at(dk_dv));
-    const bool use_split_q8_0 = (use_native_q8_0 && backend_ctx->gpu_family != INTEL &&
+    const bool use_split_q8_0 = (use_native_q8_0 && backend_ctx->gpu_family == ADRENO &&
         backend_ctx->fa.f32_q8_0_split.count(dk_dv) > 0 &&
         n_kv >= backend_ctx->fa.f32_q8_0_split_nkv_threshold.at(dk_dv));
-    const bool use_split_q4_0 = (use_native_q4_0 && backend_ctx->gpu_family != INTEL &&
+    const bool use_split_q4_0 = (use_native_q4_0 && backend_ctx->gpu_family == ADRENO &&
         backend_ctx->fa.f32_q4_0_split.count(dk_dv) > 0 &&
         n_kv >= backend_ctx->fa.f32_q4_0_split_nkv_threshold.at(dk_dv));
     const int wg_size_fa = (n_q > 1 && is_mixed)
@@ -3810,8 +3813,8 @@ void ggml_cl_flash_attn(ggml_backend_t backend, const ggml_tensor * q, const ggm
         }
     }
 
-    // Intel goes to the basic q1 kernel
-    if (backend_ctx->gpu_family == INTEL && n_q == 1) {
+    // Non-Adreno GPUs go to the basic q1 kernel
+    if (backend_ctx->gpu_family != ADRENO && n_q == 1) {
         use_q1_vec = use_q1_vec_mq = use_local_tile = false;
         if (is_mixed && backend_ctx->fa.f32_f16_q1.count(dk_dv))      { kernel = backend_ctx->fa.f32_f16_q1.at(dk_dv); }
         else if (is_f16 && backend_ctx->fa.f16_q1.count(dk_dv))       { kernel = backend_ctx->fa.f16_q1.at(dk_dv); }
@@ -3930,7 +3933,7 @@ void ggml_cl_flash_attn(ggml_backend_t backend, const ggml_tensor * q, const ggm
         // Quant-KV (q4_0/q8_0) GQA4 c8: default-on X2E + X1E
         const bool c8_quant_on = (c8_env_state >= 0) ? (c8_env_state == 1) : c8_default_on;
         if (mq_enabled && mq_kv_ok && nq_in_vec_range && !is_causal &&
-            backend_ctx->gpu_family != INTEL &&
+            backend_ctx->gpu_family == ADRENO &&
             !use_local_tile &&
             n_kv >= (mq_decode_shape ? 32 : FD_MIN_N_KV) &&
             backend_ctx->fa.f32_merge.count(dk_dv) > 0) {
@@ -4327,7 +4330,9 @@ void ggml_cl_flash_attn(ggml_backend_t backend, const ggml_tensor * q, const ggm
 
         // MQ split kernel uses MQ_NSG_SPLIT subgroups and one WG per (kv_head, batch, split)
         // matches Q1_WG_SIZE * NSG (MQ_GQA=4 -> 256; MQ_GQA=8 -> 192)
-        const size_t fd_wg = use_fd_mq ? fd_mq_wg : 64;
+        const size_t fd_wg = use_fd_mq ? fd_mq_wg
+                                       : (backend_ctx->gpu_family == ADRENO ? 64
+                                       : (backend_ctx->gpu_family == INTEL ? 32 : (size_t)backend_ctx->subgroup_size));
         const size_t fd_head_dim = use_fd_mq
             ? (size_t)(n_head_kv * fd_head_sub * n_batch)
             : (size_t)(n_head     * n_batch);
@@ -4440,7 +4445,8 @@ void ggml_cl_flash_attn(ggml_backend_t backend, const ggml_tensor * q, const ggm
             backend_ctx->enqueue_ndrange_kernel(kernel, 3, global_work_size, local_work_size, dst);
         } else {
             // q1_vec dispatches with NSG subgroups
-            const size_t q1_wg = backend_ctx->gpu_family == INTEL ? 32 : 64;
+            const size_t q1_wg = backend_ctx->gpu_family == ADRENO ? 64
+                               : (backend_ctx->gpu_family == INTEL ? 32 : (size_t)backend_ctx->subgroup_size);
             const size_t wg_size = use_q1_vec ? 256 : q1_wg;
             const size_t head_dim_global = use_q1_vec_mq
                 ? (size_t)(n_head_kv * n_batch)

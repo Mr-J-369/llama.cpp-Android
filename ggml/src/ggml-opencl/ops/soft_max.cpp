@@ -150,7 +150,7 @@ void ggml_cl_soft_max(ggml_backend_t backend, const ggml_tensor * src0, const gg
     else if (backend_ctx->gpu_family == ADRENO) {
         nth = 64;
     } else {
-        GGML_ASSERT(false && "TODO: Unknown GPU");
+        nth = MIN(backend_ctx->subgroup_size, ne00);
     }
 
     cl_kernel kernel;

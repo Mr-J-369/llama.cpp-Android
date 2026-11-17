@@ -5,6 +5,9 @@
 
 #ifdef GGML_OPENCL_USE_ADRENO_KERNELS
 static bool ggml_cl_coopk_dp4a_enabled(const ggml_backend_opencl_context * backend_ctx) {
+    if (!backend_ctx || backend_ctx->gpu_family != GPU_FAMILY::ADRENO) {
+        return false;
+    }
     static const char * const env = getenv("GGML_OPENCL_COOPK_DP4A");
     if (env && *env && atoi(env) == 0) {
         return false;
@@ -597,6 +600,9 @@ static void load_cl_kernels_coopmat(ggml_backend_opencl_context * backend_ctx) {
 
 void ggml_cl_load_kernels_mul_mat_adreno(ggml_backend_opencl_context * backend_ctx) {
 #ifdef GGML_OPENCL_USE_ADRENO_KERNELS
+    if (backend_ctx->gpu_family != GPU_FAMILY::ADRENO) {
+        return;
+    }
     cl_int err;
     const std::string & compile_opts = backend_ctx->kernel_compile_opts;
     const auto opencl_c_std =

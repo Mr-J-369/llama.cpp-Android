@@ -15,11 +15,8 @@ void ggml_cl_load_kernels_gated_delta_net(ggml_backend_opencl_context * backend_
     #endif
 
         const int gdn_sizes[4] = { 16, 32, 64, 128 };
-        const int sg_size = backend_ctx->gpu_family == GPU_FAMILY::ADRENO ? 64 : backend_ctx->gpu_family == GPU_FAMILY::INTEL ? 32 : -1;
-        if (sg_size < 0) {
-            GGML_LOG_ERROR("Unsupported GPU Family: only Adreno and Intel are supported.\n");
-            exit(1);
-        }
+        const int sg_size = backend_ctx->gpu_family == GPU_FAMILY::ADRENO ? 64
+                          : (backend_ctx->gpu_family == GPU_FAMILY::INTEL ? 32 : backend_ctx->subgroup_size);
 
         for (int si = 0; si < 4; si++) {
             const int S_V = gdn_sizes[si];
@@ -275,12 +272,9 @@ void ggml_cl_gated_delta_net(ggml_backend_t backend, ggml_tensor * dst) {
     }
     CL_CHECK(clSetKernelArg(kernel, idx++, sizeof(cl_uint), &K));
 
-    // Subgroup size is 64 for Adreno and 32 for Intel
-    const int sg_size = backend_ctx->gpu_family == GPU_FAMILY::ADRENO ? 64 : backend_ctx->gpu_family == GPU_FAMILY::INTEL ? 32 : -1;
-    if (sg_size < 0) {
-        GGML_LOG_ERROR("Unsupported GPU Family: only Adreno and Intel are supported.\n");
-        exit(1);
-    }
+    // Subgroup size is 64 for Adreno, 32 for Intel, or dynamically probed for generic OpenCL GPUs
+    const int sg_size = backend_ctx->gpu_family == GPU_FAMILY::ADRENO ? 64
+                      : (backend_ctx->gpu_family == GPU_FAMILY::INTEL ? 32 : backend_ctx->subgroup_size);
 
     // For the subgroup-shuffle kernel, we can safely prefer 8 lanes/column for S_v>=128
     // For the subgroup-shuffle kernel:

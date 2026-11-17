@@ -302,6 +302,9 @@ cl_mem ggml_cl_img_pool_get_or_create(
 // allocator may place a fused op's output over a sequentially-dead input (safe for the
 // original separate kernels, but a read/write race inside one fused kernel).
 bool use_adreno_kernels(const ggml_backend_opencl_context *backend_ctx, const ggml_tensor *tensor) {
+    if (!backend_ctx || backend_ctx->gpu_family != GPU_FAMILY::ADRENO) {
+        return false;
+    }
     int64_t threshold_ne0 = 512;
     int64_t threshold_ne1 = 512;
     if (!backend_ctx->adreno_cl_compiler_version.newer_than_or_same(E031, 38, 11, 0) &&
@@ -555,13 +558,14 @@ bool ggml_cl_iq2_xxs_use_noshuffle(const ggml_backend_opencl_context * backend_c
 
 bool use_adreno_moe_kernels(const ggml_backend_opencl_context *backend_ctx, const ggml_tensor *tensor) {
     // The moe weight repack kernels *_trans4_ns alias a private ushort8 through a uchar*.
-    // Certain compilers (found with some A7x and A6x) miscompiles this, corrupting the weights.
-    // So, exclude A6x and A7x from using Adreno MoE kernels for now.
+    // Certain compilers (found with some old E031 and A6x) miscompile this, corrupting the weights.
+    // So, exclude A6x and old E031 compilers from using Adreno MoE kernels, and require Adreno GPU.
     // The quants that have a general mul_mat_id kernel fallback to the general version; the
     // rest fallback to CPU.
-    if (backend_ctx && (backend_ctx->adreno_gen == ADRENO_GPU_GEN::A6X ||
-                        backend_ctx->adreno_gen == ADRENO_GPU_GEN::A7X ||
-                        backend_ctx->adreno_gen == ADRENO_GPU_GEN::ADRENO_UNKNOWN)) {
+    if (!backend_ctx || backend_ctx->gpu_family != GPU_FAMILY::ADRENO ||
+        backend_ctx->adreno_gen == ADRENO_GPU_GEN::A6X ||
+        backend_ctx->q6_k_flat_old_compiler ||
+        backend_ctx->adreno_gen == ADRENO_GPU_GEN::ADRENO_UNKNOWN) {
         return false;
     }
 
@@ -702,9 +706,9 @@ bool use_flat_gemv_for_large_m_q6_K(const ggml_backend_opencl_context *backend_c
     // proxy for "large weight" that misses a narrow-hidden vocab-scale lm_head.
     // Add a direct size escape so such weights also take the flat path, without changing
     // which weights ne0 >= 2048 already routes there.
-    // The size escape is not taken on the A7X since its compiler miscompiles the flat K-quant GEMV
+    // The size escape is not taken on old E031 compilers that miscompile the flat K-quant GEMV
     return tensor->ne[1] >= 32768
-        && (tensor->ne[0] >= 2048 || (backend_ctx->adreno_gen != ADRENO_GPU_GEN::A7X && ggml_nbytes(tensor) >= (256ull << 20)))
+        && (tensor->ne[0] >= 2048 || (!backend_ctx->q6_k_flat_old_compiler && ggml_nbytes(tensor) >= (256ull << 20)))
         && tensor->ne[2] == 1 && tensor->ne[3] == 1;
 }
 
@@ -818,6 +822,10 @@ std::string ggml_opencl_make_compile_opts(const ggml_backend_opencl_context * ba
         " -cl-finite-math-only -cl-fast-relaxed-math";
     if (backend_ctx->adreno_use_large_buffer) {
         compile_opts += " -qcom-enable-large-buffer ";
+    }
+
+    if (backend_ctx->gpu_family == GPU_FAMILY::UNKNOWN) {
+        compile_opts += " -D GGML_OPENCL_SUBGROUP_SIZE=" + std::to_string(backend_ctx->subgroup_size);
     }
 
     return compile_opts;
